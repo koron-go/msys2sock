@@ -12,36 +12,11 @@ import (
 )
 
 const (
-	DefaultUID = 1000
-	DefaultGID = 1000
+	defaultUID = 1000
+	defaultGID = 1000
 )
 
-type Creds struct {
-	PID uint32
-	UID uint32
-	GID uint32
-}
-
-func parseCreds(b [12]byte) Creds {
-	pid := binary.LittleEndian.Uint32(b[0:4])
-	uid := binary.LittleEndian.Uint32(b[4:8])
-	gid := binary.LittleEndian.Uint32(b[8:12])
-	return Creds{
-		PID: pid,
-		UID: uid,
-		GID: gid,
-	}
-}
-
-func (creds Creds) bytes() [12]byte {
-	var b [12]byte
-	binary.LittleEndian.PutUint32(b[0:4], creds.PID)
-	binary.LittleEndian.PutUint32(b[4:8], creds.UID)
-	binary.LittleEndian.PutUint32(b[8:12], creds.GID)
-	return b
-}
-
-type Listener struct {
+type listener struct {
 	net.Listener
 	secret [16]byte
 	path   string
@@ -49,7 +24,7 @@ type Listener struct {
 	serverCreds Creds
 }
 
-var _ net.Listener = (*Listener)(nil)
+var _ net.Listener = (*listener)(nil)
 
 func Listen(path string) (net.Listener, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -65,19 +40,19 @@ func Listen(path string) (net.Listener, error) {
 		l.Close()
 		return nil, err
 	}
-	return &Listener{
+	return &listener{
 		Listener: l,
 		secret:   secret,
 		path:     path,
 		serverCreds: Creds{
 			PID: uint32(os.Getpid()),
-			UID: DefaultUID,
-			GID: DefaultGID,
+			UID: defaultUID,
+			GID: defaultGID,
 		},
 	}, nil
 }
 
-func (l *Listener) Accept() (net.Conn, error) {
+func (l *listener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
@@ -113,19 +88,19 @@ func (l *Listener) Accept() (net.Conn, error) {
 		return nil, err
 	}
 
-	return &Conn{
+	return &clientConn{
 		Conn:        conn,
 		clientCreds: parseCreds(clientCreds),
 	}, nil
 }
 
-func (l *Listener) Close() error {
+func (l *listener) Close() error {
 	err1 := deleteSocketFile(l.path)
 	err2 := l.Listener.Close()
 	return errors.Join(err1, err2)
 }
 
-func (l *Listener) ServerCreds() Creds { return l.serverCreds }
+func (l *listener) ServerCreds() Creds { return l.serverCreds }
 
 func setSystemFile(f *os.File) error {
 	p, err := syscall.UTF16PtrFromString(f.Name())
@@ -166,12 +141,18 @@ func deleteSocketFile(path string) error {
 	return os.Remove(path)
 }
 
-type Conn struct {
+type clientConn struct {
 	net.Conn
 
 	clientCreds Creds
 }
 
-var _ net.Conn = (*Conn)(nil)
+var _ net.Conn = (*clientConn)(nil)
 
-func (c *Conn) ClientCreds() Creds { return c.clientCreds }
+func ClientCreds(conn net.Conn) Creds {
+	c, ok := conn.(*clientConn)
+	if !ok {
+		return Creds{}
+	}
+	return c.clientCreds
+}
