@@ -1,3 +1,4 @@
+// Package msys2sock provides pseudo-domain sockets for MSYS2.
 package msys2sock
 
 import "encoding/binary"

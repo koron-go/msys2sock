@@ -20,6 +20,7 @@ type listener struct {
 	net.Listener
 	secret [16]byte
 	path   string
+	file   *os.File
 
 	serverCreds Creds
 }
@@ -33,17 +34,20 @@ func Listen(path string) (net.Listener, error) {
 	}
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
+		l.Close()
 		return nil, err
 	}
-	err = createSocketFile(path, l.Addr(), secret)
+	f, err := createSocketFile(path, l.Addr(), secret)
 	if err != nil {
 		l.Close()
 		return nil, err
 	}
+
 	return &listener{
 		Listener: l,
 		secret:   secret,
 		path:     path,
+		file:     f,
 		serverCreds: Creds{
 			PID: uint32(os.Getpid()),
 			UID: defaultUID,
@@ -95,50 +99,49 @@ func (l *listener) Accept() (net.Conn, error) {
 }
 
 func (l *listener) Close() error {
-	err1 := deleteSocketFile(l.path)
-	err2 := l.Listener.Close()
-	return errors.Join(err1, err2)
+	err1 := l.file.Close()
+	err2 := os.Remove(l.path)
+	err3 := l.Listener.Close()
+	return errors.Join(err1, err2, err3)
 }
 
 func (l *listener) ServerCreds() Creds { return l.serverCreds }
 
-func setSystemFile(f *os.File) error {
-	p, err := syscall.UTF16PtrFromString(f.Name())
-	if err != nil {
-		return err
-	}
-	return syscall.SetFileAttributes(p, syscall.FILE_ATTRIBUTE_SYSTEM)
-}
-
-func createSocketFile(path string, addr net.Addr, secret [16]byte) error {
+func createSocketFile(name string, addr net.Addr, secret [16]byte) (*os.File, error) {
 	tcpaddr, ok := addr.(*net.TCPAddr)
 	if !ok {
-		return fmt.Errorf("not TCP address: %s", addr)
+		return nil, fmt.Errorf("not TCP address: %s", addr)
 	}
-	f, err := os.Create(path)
+
+	ptr, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	if err := setSystemFile(f); err != nil {
-		err1 := f.Close()
-		err2 := os.Remove(path)
-		return errors.Join(err, err1, err2)
+	h, err := syscall.CreateFile(ptr,
+		syscall.GENERIC_READ|syscall.GENERIC_WRITE,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.CREATE_NEW,
+		syscall.FILE_ATTRIBUTE_SYSTEM,
+		0)
+	if err != nil {
+		return nil, err
 	}
+	f := os.NewFile(uintptr(h), name)
 
-	defer f.Close()
-
-	fmt.Fprintf(f, "!<socket >%d s %08X-%08X-%08X-%08X\x00", tcpaddr.Port,
+	_, err1 := fmt.Fprintf(f, "!<socket >%d s %08X-%08X-%08X-%08X\x00", tcpaddr.Port,
 		binary.LittleEndian.Uint32(secret[0:4]),
 		binary.LittleEndian.Uint32(secret[4:8]),
 		binary.LittleEndian.Uint32(secret[8:12]),
 		binary.LittleEndian.Uint32(secret[12:16]))
+	err2 := f.Sync()
+	if err := errors.Join(err1, err2); err != nil {
+		f.Close()
+		os.Remove(name)
+		return nil, err
+	}
 
-	return nil
-}
-
-func deleteSocketFile(path string) error {
-	return os.Remove(path)
+	return f, nil
 }
 
 type clientConn struct {
