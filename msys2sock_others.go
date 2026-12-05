@@ -5,6 +5,7 @@ package msys2sock
 import (
 	"errors"
 	"net"
+	"time"
 )
 
 var errNotSupported = errors.New("msys2sock is not supported on this platform")
