@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"syscall"
+	"time"
 )
 
 const (
@@ -92,7 +93,7 @@ func (l *listener) Accept() (net.Conn, error) {
 		return nil, err
 	}
 
-	return &clientConn{
+	return &acceptedConn{
 		Conn:        conn,
 		clientCreds: parseCreds(clientCreds),
 	}, nil
@@ -144,18 +145,38 @@ func createSocketFile(name string, addr net.Addr, secret [16]byte) (*os.File, er
 	return f, nil
 }
 
-type clientConn struct {
+func Dial(path string) (net.Conn, error) {
+	return DialTimeout(path, 0)
+}
+
+func DialTimeout(path string, timeout time.Duration) (net.Conn, error) {
+	// TODO:
+	return nil, nil
+}
+
+type acceptedConn struct {
 	net.Conn
 
 	clientCreds Creds
 }
 
-var _ net.Conn = (*clientConn)(nil)
+var _ net.Conn = (*acceptedConn)(nil)
 
-func ClientCreds(conn net.Conn) Creds {
-	c, ok := conn.(*clientConn)
-	if !ok {
+type dialedConn struct {
+	net.Conn
+
+	serverCreds Creds
+}
+
+var _ net.Conn = (*dialedConn)(nil)
+
+func PeerCreds(conn net.Conn) Creds {
+	switch c := conn.(type) {
+	case *acceptedConn:
+		return c.clientCreds
+	case *dialedConn:
+		return c.serverCreds
+	default:
 		return Creds{}
 	}
-	return c.clientCreds
 }
